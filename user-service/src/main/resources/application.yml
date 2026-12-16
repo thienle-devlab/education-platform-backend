@@ -124,6 +124,14 @@ logging:
     name: ${LOG_FILE:logs/user-service.log}
 
 # ============================================
+# JWT CONFIGURATION
+# ============================================
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: ${JWT_EXPIRATION:900000}
+  refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000}
+
+# ============================================
 # ACTUATOR CONFIGURATION (Health checks)
 # ============================================
 management:
@@ -163,7 +171,7 @@ spring:
   datasource:
     url: jdbc:postgresql://user-db:5432/user_db
     username: user_user
-    password: user_password_dev_only
+    password: ${USER_DB_PASSWORD:user_password_dev_only}
 
   kafka:
     bootstrap-servers: kafka:29092
@@ -207,5 +215,8 @@ logging:
   file:
     name: /var/log/user-service/application.log
 
+# ============================================
+# INTERNAL API KEY
+# ============================================
 internal:
-  api-key: ${INTERNAL_API_KEY:5a8d84d30bbcf08a0a1d81c1005e0f98fd6f59f797f03c2df977767ca84683dd}
+  api-key: ${INTERNAL_API_KEY}

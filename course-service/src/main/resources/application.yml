@@ -152,9 +152,8 @@ logging:
 # ============================================
 jwt:
   secret: ${JWT_SECRET}
-  expiration: ${JWT_EXPIRATION:3600000}
+  expiration: ${JWT_EXPIRATION:900000}
   refresh-expiration: ${JWT_REFRESH_EXPIRATION:604800000}
-#  expiration: ${JWT_EXPIRATION:900000}
 
 # ============================================
 # ACTUATOR CONFIGURATION
@@ -189,7 +188,7 @@ springdoc:
 # INTERNAL API KEY
 # ============================================
 internal:
-  api-key: ${INTERNAL_API_KEY:5a8d84d30bbcf08a0a1d81c1005e0f98fd6f59f797f03c2df977767ca84683dd}
+  api-key: ${INTERNAL_API_KEY}
 
 # ============================================
 # INTER-SERVICE URLs
@@ -211,7 +210,7 @@ spring:
   datasource:
     url: jdbc:postgresql://course-db:5432/course_db
     username: course_user
-    password: course_password_dev_only
+    password: ${COURSE_DB_PASSWORD:course_password_dev_only}
 
   kafka:
     bootstrap-servers: kafka:29092
@@ -266,16 +265,3 @@ logging:
     com.lethien.course_service: INFO
   file:
     name: /var/log/course-service/application.log
-
-# ============================================
-# INTERNAL API KEY — inter-service authentication
-# ============================================
-#internal:
-#  api-key: ${INTERNAL_API_KEY:5a8d84d30bbcf08a0a1d81c1005e0f98fd6f59f797f03c2df977767ca84683dd}
-
-# ============================================
-# INTER-SERVICE URLs
-# ============================================
-#services:
-#  user-service:
-#    url: http://localhost:8082/api/users
