@@ -56,26 +56,27 @@ public class JwtService {
     }
 
     /**
-     * Generate access token WITHOUT roles — dùng khi refresh token.
-     * Refresh token flow sẽ lấy roles từ User Service và gọi overload trên.
+     * Generate access token WITH roles và userId — dùng khi login và refresh.
      *
-     * @deprecated Dùng generateAccessToken(accountId, email, roles) khi có roles
+     * userId = users.id trong User Service (KHÔNG phải accountId).
+     * Có thể null (profile chưa được tạo) → claim bị bỏ qua, token vẫn hợp lệ.
+     * Giá trị này chỉ được lấy từ phản hồi của User Service, không bao giờ từ client.
      */
-
-    public String generateAccessToken(UUID accountId, String email) {
-        return generateToken(accountId, email, Set.of(), jwtExpiration);
+    public String generateAccessToken(UUID accountId, String email,
+                                      Set<String> roles, UUID userId) {
+        return generateToken(accountId, email, roles, userId, jwtExpiration);
     }
 
     // ============================================
     // GENERATE REFRESH TOKEN
     // ============================================
     public String generateRefreshToken(UUID accountId, String email) {
-        log.info("=== generateRefreshToken called, refreshExpiration={}", refreshExpiration);
+        log.debug("=== generateRefreshToken called, refreshExpiration={}", refreshExpiration);
         return generateToken(accountId, email, Set.of(), refreshExpiration);
     }
 
     public String generateRefreshToken(UUID accountId, String email, Long customExpiration) {
-        log.info("=== generateAccessToken called, jwtExpiration={}", jwtExpiration);
+        log.debug("=== generateAccessToken called, jwtExpiration={}", jwtExpiration);
         return generateToken(accountId, email, Set.of(), customExpiration);
     }
 
@@ -95,6 +96,25 @@ public class JwtService {
     public UUID getAccountIdFromToken(String token) {
         String accountIdStr = getClaims(token).get("accountId", String.class);
         return UUID.fromString(accountIdStr);
+    }
+
+    /**
+     * Đọc claim userId. Trả về null nếu token không có claim (token cũ, hoặc profile
+     * chưa kịp tạo lúc login) — caller phải fallback sang Internal API của User Service.
+     *
+     * Giống getAccountIdFromToken: chỉ gọi sau khi token đã qua validateToken().
+     */
+    public UUID getUserIdFromToken(String token) {
+        String value = getClaims(token).get("userId", String.class);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            log.warn("Invalid userId claim in token: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -123,14 +143,11 @@ public class JwtService {
         try {
             getClaims(token);
             return true;
-        } catch (MalformedJwtException e) {
-            log.error("Invalid JWT token: {}", e.getMessage());
         } catch (ExpiredJwtException e) {
-            log.error("JWT token is expired: {}", e.getMessage());
-        } catch (UnsupportedJwtException e) {
-            log.error("JWT token is unsupported: {}", e.getMessage());
-        } catch (IllegalArgumentException e) {
-            log.error("JWT claims string is empty: {}", e.getMessage());
+            log.debug("JWT token is expired");
+        } catch (JwtException | IllegalArgumentException e) {
+            // MalformedJwtException, UnsupportedJwtException, SignatureException, DecodingException...
+            log.warn("Invalid JWT token: {}", e.getMessage());
         }
         return false;
     }
@@ -156,26 +173,40 @@ public class JwtService {
         return expiration.getTime() - now.getTime();
     }
 
+    /** Thời hạn mặc định của refresh token (ms) — dùng để phân biệt token "ghi nhớ đăng nhập". */
+    public long getRefreshExpirationMs() {
+        return refreshExpiration;
+    }
+
     // ============================================
     // PRIVATE
     // ============================================
     /**
      * Generate JWT token
      */
-    private String generateToken(UUID accountId, String email, Set<String> roles, Long expiration) {
+    private String generateToken(UUID accountId, String email,
+                                 Set<String> roles, Long expiration) {
+        return generateToken(accountId, email, roles, null, expiration);
+    }
+
+    private String generateToken(UUID accountId, String email,
+                                 Set<String> roles, UUID userId, Long expiration) {
         ZonedDateTime now = ZonedDateTime.now();
         ZonedDateTime expiryDate = now.plusSeconds(expiration / 1000);
 
-        var builder =  Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(email)
                 .claim("accountId", accountId.toString())
                 .issuedAt(Date.from(now.toInstant()))
                 .expiration(Date.from(expiryDate.toInstant()))
                 .signWith(getSigningKey());
 
-        // Chỉ thêm roles claim khi có roles — giữ token nhỏ gọn
+        // Chỉ thêm claim khi có giá trị — giữ token nhỏ gọn
         if (roles != null && !roles.isEmpty()) {
             builder.claim("roles", List.copyOf(roles));
+        }
+        if (userId != null) {
+            builder.claim("userId", userId.toString());
         }
 
         return builder.compact();

@@ -153,6 +153,7 @@ jwt:
 app:
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
   verification-url: ${FRONTEND_URL:http://localhost:3000}/verify-email
+  public-api-url: ${PUBLIC_API_URL:http://localhost:8080/api/auth}
 
 # ============================================
 # CORS CONFIGURATION
@@ -171,6 +172,17 @@ cors:
   allowed-headers:
     - "*"
   allow-credentials: true
+
+auth:
+  # Giai đoạn chuyển tiếp: true = vẫn trả refreshToken trong body. Đặt false sau khi frontend chuyển sang cookie
+  refresh-token-in-body: ${AUTH_REFRESH_TOKEN_IN_BODY:true}
+  # Origin được phép gọi refresh-token và logout (phải khớp CHÍNH XÁC origin của frontend)
+  allowed-origins: ${FRONTEND_URL:http://localhost:3000},${ALLOWED_ORIGIN_1:http://localhost:4200},${ALLOWED_ORIGIN_2:http://localhost:8080}
+  refresh-cookie:
+    name: refresh_token
+    path: /api/auth
+    same-site: Lax
+    secure: ${AUTH_COOKIE_SECURE:false}   # dev (http): false. Production (HTTPS): true
 
 # ============================================
 # ACTUATOR CONFIGURATION (Health checks)
@@ -204,7 +216,7 @@ springdoc:
 # INTERNAL API KEY
 # ============================================
 internal:
-  api-key: ${INTERNAL_API_KEY:5a8d84d30bbcf08a0a1d81c1005e0f98fd6f59f797f03c2df977767ca84683dd}
+  api-key: ${INTERNAL_API_KEY}
 
 # ============================================
 # INTER-SERVICE URLs
@@ -226,7 +238,7 @@ spring:
   datasource:
     url: jdbc:postgresql://auth-db:5432/auth_db
     username: auth_user
-    password: auth_password_dev_only
+    password: ${AUTH_DB_PASSWORD:auth_password_dev_only}
 
   kafka:
     bootstrap-servers: kafka:29092
@@ -252,6 +264,11 @@ spring:
     activate:
       on-profile: prod
 
+auth:
+  refresh-cookie:
+    secure: true
+
+
   datasource:
     url: ${DATABASE_URL}
     username: ${DATABASE_USERNAME}
@@ -272,3 +289,6 @@ logging:
     com.education.auth: INFO
   file:
     name: /var/log/auth-service/application.log
+
+
+
