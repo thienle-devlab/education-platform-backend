@@ -31,7 +31,10 @@ public class CreateLessonRequest {
     private Integer durationSeconds;
     private String contentUrl;
 
+    @Builder.Default
     private Boolean isPreview = false;
+
+    @Builder.Default
     private Boolean isFree = false;
 
     /**

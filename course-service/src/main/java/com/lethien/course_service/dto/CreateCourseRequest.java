@@ -37,12 +37,14 @@ public class CreateCourseRequest {
     @NotNull(message = "Skill type is required")
     private SkillType skillType;
 
+    @Builder.Default
     private CourseLevel level = CourseLevel.BEGINNER;
 
     private String thumbnailUrl;
     private String trailerUrl;
 
     @DecimalMin(value = "0", message = "Price must be >= 0")
+    @Builder.Default
     private BigDecimal price = BigDecimal.ZERO;
 
     @Min(value = 1, message = "Duration must be at least 1 hour")

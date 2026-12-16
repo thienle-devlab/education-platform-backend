@@ -26,11 +26,13 @@ public class UpdateLessonProgressRequest {
 
     /** Số giây tích lũy thêm trong lần này (không phải tổng) */
     @Min(value = 0, message = "Time spent must be >= 0")
+    @Builder.Default
     private Integer timeSpentSeconds = 0;
 
     /**
      * TRUE = đánh dấu bài học hoàn thành.
      * FALSE / null = chỉ cập nhật timeSpent, chuyển sang IN_PROGRESS nếu chưa bắt đầu.
      */
+    @Builder.Default
     private Boolean markCompleted = false;
 }
