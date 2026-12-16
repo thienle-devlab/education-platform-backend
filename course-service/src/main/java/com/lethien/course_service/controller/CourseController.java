@@ -10,7 +10,9 @@ import com.lethien.course_service.entity.CourseLevel;
 import com.lethien.course_service.entity.EnrollmentStatus;
 import com.lethien.course_service.entity.SkillType;
 import com.lethien.course_service.exception.CourseAccessDeniedException;
+import com.lethien.course_service.repository.CourseSortOption;
 import com.lethien.course_service.service.CourseService;
+import com.lethien.course_service.service.InstructorEnricher;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -57,26 +59,54 @@ public class CourseController {
     private final CourseService courseService;
     private final JwtService jwtService;
     private final UserServiceClient userServiceClient;
+    private static final int MAX_PAGE_SIZE = 50;
+    private static final int MAX_KEYWORD_LENGTH = 100;
+    private final InstructorEnricher instructorEnricher;
 
     // ============================================
     // PUBLIC — GET /courses (catalog)
     // ============================================
 
     @Operation(summary = "Get published course catalog",
-            description = "Paginated list of published courses with optional filters.")
+            description = "Paginated list of published courses. Optional filters: skillType, level, " +
+                    "maxPrice, keyword (matches title, description or tag). " +
+                    "sortBy: totalEnrollments | publishedAt | averageRating | price | title. " +
+                    "sortDir: asc | desc. size is capped at 50.")
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<CourseSummaryResponse>>> getPublishedCourses(
-            @RequestParam(required = false)SkillType skillType,
-            @RequestParam(required = false)CourseLevel level,
-            @RequestParam(required = false)BigDecimal maxPrice,
+            @RequestParam(required = false) SkillType skillType,
+            @RequestParam(required = false) CourseLevel level,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "totalEnrollments") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
-            ) {
+    ) {
+        // Tham số sai → IllegalArgumentException → 400 INVALID_ARGUMENT (không còn 500)
+        CourseSortOption sort = CourseSortOption.fromKey(sortBy);
 
-        Pageable pageable = buildPageable(page, size, sortBy, sortDir);
-        PageResponse<CourseSummaryResponse> response = courseService.getPublishedCourses(skillType, level, maxPrice, pageable);
+        boolean ascending;
+        if ("asc".equalsIgnoreCase(sortDir)) {
+            ascending = true;
+        } else if ("desc".equalsIgnoreCase(sortDir)) {
+            ascending = false;
+        } else {
+            throw new IllegalArgumentException("Invalid sortDir '" + sortDir + "'. Allowed: asc, desc");
+        }
+
+        if (keyword != null && keyword.length() > MAX_KEYWORD_LENGTH) {
+            throw new IllegalArgumentException("keyword must not exceed " + MAX_KEYWORD_LENGTH + " characters");
+        }
+
+        // size lớn hơn mức tối đa thì bị cắt (endpoint công khai, tránh truy vấn nặng);
+        // page < 0 hoặc size < 1 làm PageRequest.of ném IllegalArgumentException → 400
+        Pageable pageable = PageRequest.of(page, Math.min(size, MAX_PAGE_SIZE));
+
+        PageResponse<CourseSummaryResponse> response = courseService.getPublishedCourses(
+                skillType, level, maxPrice, keyword, sort, ascending, pageable);
+
+        instructorEnricher.enrichSummaries(response.getContent());
 
         return ResponseEntity.ok(ApiResponse.success("Courses retrieved successfully", response));
     }
@@ -97,6 +127,8 @@ public class CourseController {
         Pageable pageable = PageRequest.of(page, size);
         PageResponse<CourseSummaryResponse> response = courseService.searchCourses(keyword, pageable);
 
+        instructorEnricher.enrichSummaries(response.getContent());
+
         return ResponseEntity.ok(ApiResponse.success("Search results retrieved", response));
     }
 
@@ -110,6 +142,8 @@ public class CourseController {
 
         log.info("GET /courses/{}", id);
         CourseResponse response = courseService.getCourseById(id);
+
+        instructorEnricher.enrich(response);
 
         return ResponseEntity.ok(ApiResponse.success("Course retrieved successfully", response));
     }
@@ -125,6 +159,8 @@ public class CourseController {
 
         log.info("GET /courses/slug/{}", slug);
         CourseResponse response = courseService.getCourseBySlug(slug);
+
+        instructorEnricher.enrich(response);
 
         return ResponseEntity.ok(ApiResponse.success("Course retrieved successfully", response));
     }
@@ -283,10 +319,4 @@ public class CourseController {
         return jwtService.getAccountIdFromToken(token);
     }
 
-    private Pageable buildPageable(int page, int size, String sortBy, String sortDir) {
-        Sort sort = sortDir.equalsIgnoreCase("asc")
-                ? Sort.by(sortBy).ascending()
-                : Sort.by(sortBy).descending();
-        return PageRequest.of(page, size, sort);
-    }
 }

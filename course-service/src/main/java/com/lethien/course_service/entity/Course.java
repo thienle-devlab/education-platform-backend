@@ -2,6 +2,7 @@ package com.lethien.course_service.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -91,16 +92,25 @@ public class Course {
     // ============================================
     // DENORMALIZED FIELDS — managed by DB triggers
     // ============================================
-    @Column(name = "total_lessons", nullable = false)
+
+    @Column(name = "total_lessons", nullable = false, insertable = false, updatable = false)
     @Builder.Default
     private Integer totalLessons = 0;
 
-    @Column(name = "total_enrollments", nullable = false)
+    @Column(name = "total_enrollments", nullable = false, insertable = false, updatable = false)
     @Builder.Default
     private Integer totalEnrollments = 0;
 
-    @Column(name = "average_rating", precision = 3, scale = 2)
+    @Column(name = "total_reviews", nullable = false, insertable = false, updatable = false)
+    @Builder.Default
+    private Integer totalReviews = 0;
+
+    @Column(name = "average_rating", precision = 3, scale = 2, insertable = false, updatable = false)
     private BigDecimal averageRating;
+
+    // ============================================
+    // TIMESTAMPS
+    // ============================================
 
     @Column(name = "published_at")
     private ZonedDateTime publishedAt;
@@ -115,6 +125,7 @@ public class Course {
     // RELATIONSHIPS
     // ============================================
     @OneToMany(mappedBy = "course", cascade = CascadeType.ALL, orphanRemoval = true)
+    @BatchSize(size = 50)
     @Builder.Default
     private Set<CourseTag> tags = new HashSet<>();
 

@@ -12,6 +12,8 @@ import java.util.stream.Collectors;
 /**
  * CourseResponse — full course detail returned to authenticated users.
  * Used in: GET /courses/{id}, GET /courses/slug/{slug}
+ *
+ * isFree là Boolean (đối tượng) để JSON ra "isFree" thay vì "free" (xem CourseSummaryResponse).
  */
 @Getter
 @Setter
@@ -22,6 +24,8 @@ public class CourseResponse {
 
     private UUID id;
     private UUID instructorId;
+    private String instructorName;
+    private String instructorAvatarUrl;
 
     private String title;
     private String slug;
@@ -34,12 +38,13 @@ public class CourseResponse {
     private String thumbnailUrl;
     private String trailerUrl;
     private BigDecimal price;
-    private boolean isFree;
+    private Boolean isFree;
 
     private Integer durationHours;
     private Integer totalLessons;
     private Integer totalEnrollments;
     private BigDecimal averageRating;
+    private Integer totalReviews;
 
     private Set<String> tags;
 
@@ -73,6 +78,7 @@ public class CourseResponse {
                 .totalLessons(course.getTotalLessons())
                 .totalEnrollments(course.getTotalEnrollments())
                 .averageRating(course.getAverageRating())
+                .totalReviews(course.getTotalReviews())
                 .tags(tagNames)
                 .publishedAt(course.getPublishedAt())
                 .createdAt(course.getCreatedAt())

@@ -16,6 +16,9 @@ import java.util.stream.Collectors;
  * Used in: GET /courses (paginated list), search endpoints, home page.
  *
  * Intentionally excludes: description, trailerUrl, sections — kept slim for lists.
+ *
+ * isFree là Boolean (đối tượng), không phải boolean nguyên thủy: Lombok sinh getIsFree() nên
+ * JSON ra "isFree". Với boolean nguyên thủy Lombok bỏ tiền tố "is" và JSON ra "free".
  */
 @Getter
 @Setter
@@ -26,6 +29,8 @@ public class CourseSummaryResponse {
 
     private UUID id;
     private UUID instructorId;
+    private String instructorName;
+    private String instructorAvatarUrl;
 
     private String title;
     private String slug;
@@ -35,11 +40,13 @@ public class CourseSummaryResponse {
     private CourseLevel level;
 
     private BigDecimal price;
-    private boolean isFree;
+    private Boolean isFree;
 
+    private Integer durationHours;
     private Integer totalLessons;
     private Integer totalEnrollments;
     private BigDecimal averageRating;
+    private Integer totalReviews;
 
     private Set<String> tags;
 
@@ -62,9 +69,11 @@ public class CourseSummaryResponse {
                 .level(course.getLevel())
                 .price(course.getPrice())
                 .isFree(course.isFree())
+                .durationHours(course.getDurationHours())
                 .totalLessons(course.getTotalLessons())
                 .totalEnrollments(course.getTotalEnrollments())
                 .averageRating(course.getAverageRating())
+                .totalReviews(course.getTotalReviews())
                 .tags(tagNames)
                 .build();
     }

@@ -9,6 +9,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,6 +43,19 @@ public interface UserProfileRepository extends JpaRepository<User, UUID> {
      * Check if an accountId is already registered.
      */
     boolean existsByAccountId(UUID accountId);
+
+    /**
+     * Tra cứu tên và ảnh đại diện của nhiều user trong MỘT câu truy vấn.
+     * User không tồn tại đơn giản là không có trong kết quả.
+     *
+     * Used in: InternalUserController.getUsersByIds → Course Service (tên giảng viên trên thẻ khóa học).
+     */
+    @Query("""
+        SELECT u.id AS id, u.fullName AS fullName, u.avatarUrl AS avatarUrl
+        FROM User u
+        WHERE u.id IN :ids
+        """)
+    List<UserSummaryView> findSummariesByIdIn(@Param("ids") Collection<UUID> ids);
 
     // ============================================
     // FIND BY ROLE

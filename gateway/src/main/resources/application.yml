@@ -10,6 +10,15 @@ spring:
   # ============================================
   cloud:
     gateway:
+      # ============================================
+      # DEFAULT FILTERS
+      # ============================================
+      default-filters:
+        - RewritePath=/api/courses$, /api/courses/
+
+      # ============================================
+      # CORS CONFIGURATION
+      # ============================================
       globalcors:
         cors-configurations:
           '[/**]':
@@ -32,12 +41,18 @@ spring:
             maxAge: 3600
 
       routes:
+        # Chặn mọi endpoint nội bộ
+        - id: block-internal
+          uri: no://op
+          predicates:
+            - Path=/api/*/internal/**
+          filters:
+            - SetStatus=404
+
         - id: auth-service-swagger
           uri: ${AUTH_SERVICE_URL:http://localhost:8081}
           predicates:
             - Path=/api/auth/v3/api-docs
-#          filters:
-#            - RewritePath=/api/auth/v3/api-docs, /v3/api-docs
 
         - id: auth-service
           uri: ${AUTH_SERVICE_URL:http://localhost:8081}
@@ -133,6 +148,14 @@ spring:
   cloud:
     gateway:
       routes:
+        # Chặn mọi endpoint nội bộ
+        - id: block-internal
+          uri: no://op
+          predicates:
+            - Path=/api/*/internal/**
+          filters:
+            - SetStatus=404
+
         - id: auth-service-swagger
           uri: http://auth-service:8081
           predicates:
@@ -202,6 +225,14 @@ spring:
             maxAge: 3600
 
       routes:
+        # Chặn mọi endpoint nội bộ
+        - id: block-internal
+          uri: no://op
+          predicates:
+            - Path=/api/*/internal/**
+          filters:
+            - SetStatus=404
+
         - id: auth-service-swagger
           uri: ${AUTH_SERVICE_URL}
           predicates:

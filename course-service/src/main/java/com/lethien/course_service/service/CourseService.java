@@ -10,10 +10,12 @@ import com.lethien.course_service.entity.CourseLevel;
 import com.lethien.course_service.entity.SkillType;
 import com.lethien.course_service.exception.*;
 import com.lethien.course_service.repository.CourseRepository;
+import com.lethien.course_service.repository.CourseSortOption;
 import com.lethien.course_service.repository.CourseSpecifications;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -113,35 +115,41 @@ public class CourseService {
     }
 
     /**
-     * Get published course catalog with optional filters.
+     * Get published course catalog with optional filters, keyword search and whitelisted sorting.
      * Public endpoint — no auth required.
      *
-     * @param skillType filter by skill (nullable)
-     * @param level     filter by level (nullable)
-     * @param maxPrice  filter by max price (nullable)
-     * @param pageable  pagination + sorting
+     * @param keyword   khớp tiêu đề, mô tả hoặc tag (nullable)
+     * @param sort      trường sắp xếp (đã whitelist)
+     * @param ascending true = tăng dần
+     * @param pageable  chỉ dùng số trang và kích thước; mọi Sort trong đó bị bỏ qua
      */
     @Transactional(readOnly = true)
     public PageResponse<CourseSummaryResponse> getPublishedCourses(
             SkillType skillType,
             CourseLevel level,
             BigDecimal maxPrice,
+            String keyword,
+            CourseSortOption sort,
+            boolean ascending,
             Pageable pageable
     ) {
-        log.info("Getting published courses: skillType={}, level={}, maxPrice={}",
-                skillType, level, maxPrice);
+        log.info("Getting published courses: skillType={}, level={}, maxPrice={}, keyword={}, sort={} {}",
+                skillType, level, maxPrice, keyword, sort.getKey(), ascending ? "asc" : "desc");
 
         Specification<Course> spec = Specification
                 .where(CourseSpecifications.published())
                 .and(CourseSpecifications.hasSkillType(skillType))
                 .and(CourseSpecifications.hasLevel(level))
-                .and(CourseSpecifications.priceAtMost(maxPrice));
+                .and(CourseSpecifications.priceAtMost(maxPrice))
+                .and(CourseSpecifications.matchesKeyword(keyword))
+                // ORDER BY nằm trong Specification, nên phải dùng Pageable KHÔNG có Sort:
+                // nếu có Sort, Spring Data sẽ ghi đè ORDER BY của Specification
+                .and(CourseSpecifications.orderedBy(sort, ascending));
 
-        Page<Course> page = courseRepository.findAll(spec, pageable);
+        Pageable unsorted = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize());
+        Page<Course> page = courseRepository.findAll(spec, unsorted);
 
-        Page<CourseSummaryResponse> mapped = page.map(CourseSummaryResponse::from);
-
-        return PageResponse.of(mapped);
+        return PageResponse.of(page.map(CourseSummaryResponse::from));
     }
 
     /**

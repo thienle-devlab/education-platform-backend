@@ -6,12 +6,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.time.Duration;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 /**
  * UserServiceClient — gọi User Service qua HTTP (WebClient).
@@ -33,6 +33,7 @@ public class UserServiceClient {
 
     private static final String API_KEY_HEADER = "X-Internal-Api-Key";
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration BATCH_TIMEOUT = Duration.ofSeconds(2);
 
     private final WebClient webClient;
 
@@ -103,6 +104,43 @@ public class UserServiceClient {
                 userId,
                 "userId: " + userId
         );
+    }
+
+    // ============================================
+    // POST /internal/users/batch
+    // ============================================
+
+    /**
+     * Lấy tên và ảnh đại diện của nhiều user bằng MỘT lần gọi.
+     *
+     * Khác getUserByAccountId/getUserById: method này KHÔNG BAO GIỜ ném lỗi. User Service lỗi,
+     * chậm quá BATCH_TIMEOUT hoặc trả dữ liệu lạ thì trả về Map rỗng, caller hiển thị thẻ
+     * khóa học mà không có tên. Dữ liệu này chỉ để hiển thị, không đáng làm hỏng một endpoint công khai.
+     *
+     * Id không tồn tại không có trong Map trả về.
+     */
+    public Map<UUID, UserSummary> getUserSummaries(Collection<UUID> userIds) {
+        Set<UUID> ids = new LinkedHashSet<>(userIds);
+        ids.remove(null);
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+
+        try {
+            Map<String, Object> response = webClient.post()
+                    .uri("/internal/users/batch")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(Map.of("userIds", ids))
+                    .retrieve()
+                    .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {})
+                    .block(BATCH_TIMEOUT);
+
+            return parseSummaries(response);
+        } catch (Exception e) {
+            log.warn("Could not fetch user summaries ({} ids), continuing without names: {}",
+                    ids.size(), e.getMessage());
+            return Map.of();
+        }
     }
 
     // ============================================
@@ -189,5 +227,22 @@ public class UserServiceClient {
     private UUID parseUUID(Object value) {
         if (value == null) return null;
         return UUID.fromString(value.toString());
+    }
+
+    private Map<UUID, UserSummary> parseSummaries(Map<String, Object> response) {
+        if (response == null || !(response.get("data") instanceof List<?> list)) {
+            return Map.of();
+        }
+        Map<UUID, UserSummary> result = new HashMap<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?,?> m)) {
+                continue;
+            }
+            UUID id = parseUUID(m.get("userId"));
+            if (id != null) {
+                result.put(id, new UserSummary(id, (String) m.get("fullName"), (String) m.get("avatarUrl")));
+            }
+        }
+        return result;
     }
 }
