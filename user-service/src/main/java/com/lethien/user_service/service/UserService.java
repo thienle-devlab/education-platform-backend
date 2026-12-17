@@ -95,7 +95,7 @@ public class UserService {
     @Transactional(readOnly = true)
     public UserResponse getUserById(UUID userId) {
         User user = userProfileRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found: " + userId));
+                .orElseThrow(() -> new UserNotFoundException("User not found: " + userId));
 
         return UserResponse.from(user);
     }
@@ -107,7 +107,7 @@ public class UserService {
     @Transactional(readOnly = true)
     public UserResponse getUserByAccountId(UUID accountId) {
         User user = userProfileRepository.findByAccountId(accountId)
-                .orElseThrow(() -> new RuntimeException("User not found for accountId: " + accountId));
+                .orElseThrow(() -> new UserNotFoundException("User not found for accountId: " + accountId));
 
         return UserResponse.from(user);
     }

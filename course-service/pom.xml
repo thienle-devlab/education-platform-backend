@@ -11,8 +11,8 @@
 
 	<artifactId>course-service</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
+    <name>course-service</name>
+    <description>Course Service - khóa học, bài học, bài tập, đăng ký học</description>
 	<url/>
 	<licenses>
 		<license/>

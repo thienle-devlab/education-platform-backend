@@ -2,6 +2,7 @@ package com.lethien.course_service;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.context.annotation.ComponentScan;
 
 /**
@@ -20,7 +21,7 @@ import org.springframework.context.annotation.ComponentScan;
  *                     publishes SubmissionGradedEvent back to Course Service
  */
 
-@SpringBootApplication
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ComponentScan(basePackages = {
         "com.lethien.course_service",
         "com.lethien.common_lib"

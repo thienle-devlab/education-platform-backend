@@ -23,7 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.lethien.auth_service.exception.AccountLockedException;
 
+import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -56,8 +58,8 @@ public class AuthService {
     /**
      * User login
      */
-    @Transactional
-    public LoginResponse login(LoginRequest request, String ipAddress, String userAgent) {
+    @Transactional(noRollbackFor = InvalidCredentialsException.class)
+    public AuthResult login(LoginRequest request, String ipAddress, String userAgent) {
         log.info("Login attempt for email: {}", request.getEmail());
 
         // 1. Find account by email
@@ -65,7 +67,7 @@ public class AuthService {
                 .orElseThrow(() -> new InvalidCredentialsException("Invalid email or password"));
 
         // 2. Check if account is locked
-        LoginAttempt loginAttempt = loginAttemptRepository.findByEmail(request.getEmail())
+        LoginAttempt loginAttempt = loginAttemptRepository.findByEmail(account.getEmail())
                 .orElse(null);
 
         if (loginAttempt != null && loginAttempt.isLocked()) {
@@ -78,8 +80,7 @@ public class AuthService {
 
         // 3. Verify password
         if (!passwordEncoder.matches(request.getPassword(), account.getPasswordHash())) {
-            // Increment failed login attempts
-            incrementLoginAttempts(request.getEmail(), account.getId());
+            incrementLoginAttempts(account.getEmail(), account.getId());
             throw new InvalidCredentialsException("Invalid email or password");
         }
 
@@ -100,53 +101,51 @@ public class AuthService {
             loginAttemptRepository.save(loginAttempt);
         }
 
-        // 6. Lấy roles từ User Service
-        // Nếu User Service down hoặc chưa tạo profile → dùng Set.of() (empty roles)
-        // User vẫn login được nhưng không có quyền instructor
-        Set<String> roles = fetchUserRoles(account.getId());
+        // 6. Roles + userId từ User Service
+        UserServiceClient.UserInfo userInfo = fetchUserInfo(account.getId());
+        Set<String> roles = userInfo.getRoles() != null ? userInfo.getRoles() : Set.of();
 
-        // 7. Generate JWT tokens — truyền roles vào access token
+        // 7. Access token
         String accessToken = jwtService.generateAccessToken(
-                account.getId(), account.getEmail(), roles);
+                account.getId(), account.getEmail(), roles, userInfo.getUserId());
 
-        Boolean rememberMe = request.getRememberMe();
-        String refreshTokenString = (rememberMe != null && rememberMe)
+        // 8. Refresh token + lưu DB. rememberMe quyết định thời hạn (và Max-Age của cookie)
+        boolean rememberMe = Boolean.TRUE.equals(request.getRememberMe());
+        String refreshTokenString = rememberMe
                 ? jwtService.generateRefreshToken(account.getId(), account.getEmail(), REMEMBER_ME_REFRESH_EXPIRATION)
                 : jwtService.generateRefreshToken(account.getId(), account.getEmail());
-
-        // 8. Save refresh token
-        Long refreshExpiration = (rememberMe != null && rememberMe)
+        long refreshTtlMs = rememberMe
                 ? REMEMBER_ME_REFRESH_EXPIRATION
                 : jwtService.getExpirationTime(refreshTokenString);
 
-        RefreshToken refreshToken = RefreshToken.builder()
+        refreshTokenRepository.save(RefreshToken.builder()
                 .account(account)
                 .token(refreshTokenString)
-                .expiredAt(ZonedDateTime.now().plusSeconds(refreshExpiration / 1000))
+                .expiredAt(ZonedDateTime.now().plus(Duration.ofMillis(refreshTtlMs)))
                 .revoked(false)
-                .build();
-        refreshTokenRepository.save(refreshToken);
+                .build());
 
-        // 9. Create login session
-        LoginSession session = LoginSession.builder()
+        // 9. Login session
+        loginSessionRepository.save(LoginSession.builder()
                 .account(account)
                 .deviceInfo(userAgent)
                 .ipAddress(ipAddress)
                 .isActive(true)
-                .build();
-        loginSessionRepository.save(session);
+                .build());
 
-        log.info("Login successful for email: {}, roles={}", request.getEmail(), roles);
+        log.info("Login successful for email: {}, roles={}, userIdInToken={}",
+                request.getEmail(), roles, userInfo.getUserId() != null);
 
-        return LoginResponse.builder()
+        LoginResponse body = LoginResponse.builder()
                 .accountId(account.getId())
                 .email(account.getEmail())
                 .status(account.getStatus().name())
                 .accessToken(accessToken)
-                .refreshToken(refreshTokenString)
                 .expiresIn(jwtService.getExpirationTime(accessToken))
                 .loginAt(ZonedDateTime.now())
                 .build();
+
+        return new AuthResult(body, refreshTokenString, Duration.ofMillis(refreshTtlMs), rememberMe);
     }
 
     // ============================================
@@ -154,84 +153,93 @@ public class AuthService {
     // ============================================
 
     @Transactional
-    public LoginResponse refreshToken(RefreshTokenRequest request) {
+    public AuthResult refreshToken(String refreshTokenValue) {
         log.info("Refreshing access token");
 
-        if (!jwtService.validateToken((request.getRefreshToken()))) {
+        if (refreshTokenValue == null || refreshTokenValue.isBlank()) {
+            throw new InvalidTokenException("Refresh token is required");
+        }
+        if (!jwtService.validateToken(refreshTokenValue)) {
             throw new InvalidTokenException("Invalid refresh token");
         }
 
-        RefreshToken refreshToken = refreshTokenRepository.findByToken(request.getRefreshToken())
+        RefreshToken oldToken = refreshTokenRepository.findByToken(refreshTokenValue)
                 .orElseThrow(() -> new InvalidTokenException("Refresh token not found"));
 
-        if (!refreshToken.isValid()) {
+        if (!oldToken.isValid()) {
             throw new InvalidTokenException("Refresh token is expired or revoked");
         }
 
-        Account account = refreshToken.getAccount();
-
+        Account account = oldToken.getAccount();
         if (!account.isActive()) {
             throw new AccountNotActiveException("Account is not active");
         }
 
-        // ✅ Bước 1: Revoke refresh token cũ
-        refreshToken.revoke();  // dùng method revoke() có sẵn giống logout
-        refreshTokenRepository.save(refreshToken);
+        // Giữ nguyên thời hạn của token cũ → "ghi nhớ đăng nhập" không bị mất sau lần refresh đầu.
+        // Làm tròn tới giây để thời hạn không bị hao vài mili-giây sau mỗi lần xoay vòng.
+        long ttlSeconds = Math.round(
+                Duration.between(oldToken.getCreatedAt(), oldToken.getExpiredAt()).toMillis() / 1000.0);
+        Duration ttl = Duration.ofSeconds(ttlSeconds);
+        boolean persistent = ttl.toMillis() > jwtService.getRefreshExpirationMs();
 
-        // Lấy roles mới nhất khi refresh — đảm bảo role thay đổi có hiệu lực
-        // sau tối đa 1 lần refresh (15 phút)
-        Set<String> roles = fetchUserRoles(account.getId());
+        // Xoay vòng: thu hồi token cũ
+        oldToken.revoke();
+        refreshTokenRepository.save(oldToken);
 
-        // ✅ Bước 2: Tạo access token mới
+        // Roles + userId mới nhất
+        UserServiceClient.UserInfo userInfo = fetchUserInfo(account.getId());
+        Set<String> roles = userInfo.getRoles() != null ? userInfo.getRoles() : Set.of();
+
         String newAccessToken = jwtService.generateAccessToken(
-                account.getId(), account.getEmail(), roles);
+                account.getId(), account.getEmail(), roles, userInfo.getUserId());
 
+        String newRefreshTokenValue = jwtService.generateRefreshToken(
+                account.getId(), account.getEmail(), ttl.toMillis());
 
-        // ✅ Bước 3: Tạo refresh token mới
-        String newRefreshTokenValue = jwtService.generateRefreshToken(account.getId(), account.getEmail());
-        RefreshToken newRefreshToken = RefreshToken.builder()
+        refreshTokenRepository.save(RefreshToken.builder()
                 .account(account)
                 .token(newRefreshTokenValue)
-                .expiredAt(ZonedDateTime.now().plusSeconds(
-                        jwtService.getExpirationTime(newRefreshTokenValue) / 1000
-                ))
+                .expiredAt(ZonedDateTime.now().plus(ttl))
                 .revoked(false)
-                .build();
-        refreshTokenRepository.save(newRefreshToken);
+                .build());
 
         log.info("Access token refreshed for email: {}, roles={}", account.getEmail(), roles);
 
-        // ✅ Bước 4: Trả về token mới
-        return LoginResponse.builder()
+        LoginResponse body = LoginResponse.builder()
                 .accountId(account.getId())
                 .email(account.getEmail())
                 .status(account.getStatus().name())
                 .accessToken(newAccessToken)
-                .refreshToken(newRefreshTokenValue)
                 .expiresIn(jwtService.getExpirationTime(newAccessToken))
                 .loginAt(ZonedDateTime.now())
                 .build();
+
+        return new AuthResult(body, newRefreshTokenValue, ttl, persistent);
     }
 
     // ============================================
     // LOGOUT
     // ============================================
 
+    /**
+     * Đăng xuất: thu hồi refresh token nếu có. Idempotent — không có token hoặc token không
+     * tồn tại vẫn là thành công (trước đây ném InvalidTokenException và trả 500).
+     */
     @Transactional
-    public void logout(String refreshTokenString) {
-        log.info("Logout attempt");
+    public void logout(String refreshTokenValue) {
+        if (refreshTokenValue == null || refreshTokenValue.isBlank()) {
+            log.debug("Logout without refresh token");
+            return;
+        }
 
-        RefreshToken refreshToken = refreshTokenRepository.findByToken(refreshTokenString)
-                .orElseThrow(() -> new InvalidTokenException("Refresh token not found"));
-
-        // Revoke token
-        refreshToken.revoke();
-        refreshTokenRepository.save(refreshToken);
-
-        // Deactivate session (optional - can find session by account and timestamp)
-        log.info("Logout successful for account: {}", refreshToken.getAccount().getEmail());
+        refreshTokenRepository.findByToken(refreshTokenValue).ifPresentOrElse(token -> {
+            if (!Boolean.TRUE.equals(token.getRevoked())) {
+                token.revoke();
+                refreshTokenRepository.save(token);
+            }
+            log.info("Logout successful for accountId: {}", token.getAccount().getId());
+        }, () -> log.debug("Logout with unknown refresh token"));
     }
-
     /**
      * Logout from all devices
      */
@@ -330,7 +338,7 @@ public class AuthService {
      */
     @Transactional
     public void verifyEmail(String token){
-        log.info("Verifying email with token: {}", token);
+        log.info("Verifying email");
 
         Account account = accountRepository.findByVerificationToken(token)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid verification token"));
@@ -349,21 +357,24 @@ public class AuthService {
     }
 
     /**
-     * Resend verification email
+     * Resend verification email.
+     *
+     * Method này KHÔNG báo cho caller biết email có tồn tại hoặc đã xác thực hay chưa:
+     * mọi trường hợp đều trả về bình thường, để người ngoài không dò được email nào đã đăng ký.
+     * Lỗi gửi email cũng chỉ được log, vì nếu ném ra thì trường hợp email tồn tại sẽ khác trường hợp còn lại.
      */
     @Transactional
-    public void resendVerificationEmail(String email){
-        log.info("Resending verification email to: {}", email);
+    public void resendVerificationEmail(String email) {
+        log.info("Resend verification requested");
 
-        Account account = accountRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new IllegalArgumentException("Account not found"));
-
-        // Check if already verified
-        if (account.getEmailVerified()) {
-            throw new IllegalStateException("Email already verified");
+        Optional<Account> found = accountRepository.findByEmailIgnoreCase(email);
+        if (found.isEmpty() || Boolean.TRUE.equals(found.get().getEmailVerified())) {
+            log.debug("Resend verification skipped: no unverified account for the given email");
+            return;
         }
+        Account account = found.get();
 
-        // Generate new token if expired
+        // Tạo token mới nếu thiếu hoặc đã hết hạn
         if (account.getVerificationExpiredAt() == null ||
                 account.getVerificationExpiredAt().isBefore(ZonedDateTime.now())) {
             account.setVerificationToken(UUID.randomUUID().toString());
@@ -371,20 +382,16 @@ public class AuthService {
             accountRepository.save(account);
         }
 
-        // Resend email
-        emailService.sendVerificationEmail(
-                account.getEmail(),
-                account.getVerificationToken(),
-                email // Use email as name for now
-        );
-
-        // Thông báo bảo mật tới email cũ — phòng trường hợp bị chiếm tài khoản
-        emailService.sendEmailChangeNotification(
-                account.getEmail(),
-                account.getPendingEmail()
-        );
-
-        log.info("Verification email resent to: {}", email);
+        try {
+            emailService.sendVerificationEmail(
+                    account.getEmail(),
+                    account.getVerificationToken(),
+                    account.getEmail() // tạm dùng email làm tên, như trước
+            );
+            log.info("Verification email resent to: {}", account.getEmail());
+        } catch (Exception e) {
+            log.error("Failed to resend verification email to: {}", account.getEmail(), e);
+        }
     }
 
     /**
@@ -460,12 +467,12 @@ public class AuthService {
      * Step 2: Confirm email change
      * User click link trong email → token được verify → email chính thức đổi
      */
-    @Transactional
+    @Transactional(noRollbackFor = {InvalidTokenException.class, IllegalArgumentException.class})
     public void confirmEmailChange (String token) {
-        log.info("Confirming email change with token: {}", token);
+        log.info("Confirming email change");
 
         Account account = accountRepository.findByEmailChangeToken(token)
-                .orElseThrow(() -> new InvalidTokenException("Invalid email change token"));
+                .orElseThrow(() -> new IllegalArgumentException("Invalid email change token"));
 
         // 1. Kiểm tra token còn hạn — theo pattern verifyEmail()
         if (account.isEmailChangeTokenExpired()) {
@@ -482,7 +489,7 @@ public class AuthService {
                             .reason("EXPIRED")
                             .build()
             );
-            throw new InvalidTokenException("Email change token has expired. Please request again.");
+            throw new IllegalArgumentException("Email change token has expired. Please request again.");
         }
         String oldEmail   = account.getEmail();
         String newEmail   = account.getPendingEmail();
@@ -512,6 +519,7 @@ public class AuthService {
     /**
      * Step 3: Cancel email change (user chủ động huỷ)
      */
+    @Transactional
     public void cancelEmailChange (UUID accountId) {
         log.info("Cancelling email change: accountId={}", accountId);
 
@@ -605,24 +613,20 @@ public class AuthService {
     }
 
     /**
-     * Lấy roles từ User Service qua Internal API.
+     * Lấy thông tin user từ User Service để đưa vào JWT (roles + userId).
      *
-     * Nếu User Service down hoặc user chưa có profile (vừa đăng ký,
-     * Kafka chưa xử lý xong) → trả về empty set, không fail login.
-     *
-     * User sẽ có roles đúng sau lần login tiếp theo hoặc khi refresh token.
+     * Không bao giờ ném lỗi: User Service lỗi hoặc chưa có profile → UserInfo rỗng,
+     * login vẫn thành công, token chỉ thiếu claim. Claim sẽ đầy đủ ở lần login
+     * hoặc refresh kế tiếp.
      */
-    private Set<String> fetchUserRoles(UUID accountId) {
+    private UserServiceClient.UserInfo fetchUserInfo(UUID accountId) {
         try {
-            var userInfo = userServiceClient.getUserByAccountId(accountId);
-            Set<String> roles = userInfo.getRoles();
-            log.debug("Fetched roles for accountId={}: {}", accountId, roles);
-            return roles != null ? roles : Set.of();
+            UserServiceClient.UserInfo info = userServiceClient.getUserByAccountId(accountId);
+            return info != null ? info : UserServiceClient.UserInfo.empty();
         } catch (Exception e) {
-            // Không fail login nếu User Service không available
-            log.warn("Could not fetch roles from User Service for accountId={}: {}. " +
-                    "Using empty roles.", accountId, e.getMessage());
-            return Set.of();
+            log.warn("Could not fetch user info for accountId={}: {}. Issuing token without roles/userId.",
+                    accountId, e.getMessage());
+            return UserServiceClient.UserInfo.empty();
         }
     }
 

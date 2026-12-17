@@ -2,6 +2,7 @@ package com.lethien.auth_service.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
@@ -13,6 +14,9 @@ import org.springframework.stereotype.Service;
 @Slf4j
 public class EmailService {
 
+    @Value("${app.public-api-url:http://localhost:8080/api/auth}")
+    private String publicApiUrl;
+
     /**
      * Send verification email
      */
@@ -21,10 +25,7 @@ public class EmailService {
 
         // TODO: Implement with real email provider
         // For now, just log the verification link
-        String verificationLink = String.format(
-                "http://localhost:8081/api/auth/verify-email?token=%s",
-                verificationToken
-        );
+        String verificationLink = String.format("%s/verify-email?token=%s", publicApiUrl, verificationToken);
 
         log.info("Verification link for {}: {}", email, verificationLink);
 
@@ -43,10 +44,7 @@ public class EmailService {
     public void sendPasswordResetEmail(String email, String resetToken, String fullName) {
         log.info("Sending password reset email to: {}", email);
 
-        String resetLink = String.format(
-                "http://localhost:8081/api/auth/reset-password?token=%s",
-                resetToken
-        );
+        String resetLink = String.format("%s/reset-password?token=%s", publicApiUrl, resetToken);
 
         log.info("Password reset link for {}: {}", email, resetLink);
     }
@@ -75,10 +73,7 @@ public class EmailService {
     public void sendEmailChangeVerification(String newEmail, String token, String currentEmail) {
         log.info("Sending email change verification to: {}", newEmail);
 
-        String confirmLink = String.format(
-                "http://localhost:8081/api/auth/email/change/confirm?token=%s",
-                token
-        );
+        String confirmLink = String.format("%s/email/change/confirm?token=%s", publicApiUrl, token);
 
         log.info("========================================");
         log.info("[DEV] Email Change Verification");

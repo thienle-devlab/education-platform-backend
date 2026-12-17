@@ -2,8 +2,8 @@
 -- COURSE SERVICE DATABASE SCHEMA
 -- ============================================
 -- Database: course_db
--- Version: 3.0
--- Updated: 2026-05-03
+-- Version: 3.1
+-- Updated: 2026-12-08
 -- Changes from v2.0:
 --   + FIX: ADD UNIQUE(user_id, exercise_id, attempt_number) vào exercise_attempts
 --   + FIX: ADD UNIQUE(user_id, exercise_id, attempt_number) vào speaking_submissions
@@ -13,6 +13,8 @@
 --   + ADD: index idx_exercise_attempts_user_attempt (user_id, exercise_id) cho phổ biến query
 --   + ADD: index idx_speaking_user_exercise, idx_writing_user_exercise
 --   + IMPROVE: COMPLETION MESSAGE cập nhật đầy đủ
+--   + ADD: courses.total_reviews column và CHECK constraint
+--   + UPDATE: update_course_average_rating() tự động cập nhật average_rating và total_reviews
 -- ============================================
 
 -- Enable UUID extension
@@ -111,6 +113,7 @@ CREATE TABLE courses (
     duration_hours      INTEGER,                                -- Tổng giờ học ước tính
     total_lessons       INTEGER         NOT NULL DEFAULT 0,     -- Denormalized; trigger auto-update
     total_enrollments   INTEGER         NOT NULL DEFAULT 0,     -- Denormalized; trigger auto-update
+    total_reviews       INTEGER         NOT NULL DEFAULT 0,     -- Denormalized; trigger auto-update
     average_rating      NUMERIC(3, 2),                          -- Denormalized (0.00–5.00); trigger auto-update
     published_at        TIMESTAMP WITH TIME ZONE,
     created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -120,7 +123,8 @@ CREATE TABLE courses (
     CONSTRAINT chk_courses_price            CHECK   (price >= 0),
     CONSTRAINT chk_courses_rating           CHECK   (average_rating IS NULL OR (average_rating >= 0 AND average_rating <= 5)),
     CONSTRAINT chk_courses_total_lessons    CHECK   (total_lessons >= 0),
-    CONSTRAINT chk_courses_total_enroll     CHECK   (total_enrollments >= 0)
+    CONSTRAINT chk_courses_total_enroll     CHECK   (total_enrollments >= 0),
+    CONSTRAINT chk_courses_total_reviews    CHECK   (total_reviews >= 0)
 );
 
 CREATE INDEX idx_courses_instructor_id  ON courses(instructor_id);
@@ -147,6 +151,7 @@ COMMENT ON COLUMN courses.slug              IS 'SEO-friendly URL slug, phải l�
 COMMENT ON COLUMN courses.price             IS 'Giá khóa học (VND). 0 = miễn phí';
 COMMENT ON COLUMN courses.total_lessons     IS 'Denormalized — tự động cập nhật bởi trigger trigger_lessons_count';
 COMMENT ON COLUMN courses.total_enrollments IS 'Denormalized — tự động cập nhật bởi trigger trigger_enrollments_count';
+COMMENT ON COLUMN courses.total_reviews     IS 'Denormalized — tự động cập nhật bởi trigger trigger_rating_update';
 COMMENT ON COLUMN courses.average_rating    IS 'Denormalized — tự động cập nhật bởi trigger trigger_rating_update';
 
 -- ============================================
@@ -637,20 +642,26 @@ RETURNS TRIGGER AS $$
 DECLARE
     v_course_id UUID;
 BEGIN
+    -- Xác định course_id cần cập nhật
     IF TG_OP = 'DELETE' THEN
         v_course_id := OLD.course_id;
     ELSE
         v_course_id := NEW.course_id;
     END IF;
 
-    UPDATE courses
-    SET average_rating = (
-        SELECT ROUND(AVG(rating)::NUMERIC, 2)
+    -- Tính lại điểm trung bình và tổng số lượt đánh giá
+    UPDATE courses c
+    SET average_rating = s.avg_rating,
+        total_reviews  = s.review_count,
+        updated_at     = CURRENT_TIMESTAMP
+    FROM (
+        SELECT
+            ROUND(AVG(rating)::NUMERIC, 2) AS avg_rating,
+            COUNT(*)::INTEGER AS review_count
         FROM course_reviews
         WHERE course_id = v_course_id
-    ),
-    updated_at = CURRENT_TIMESTAMP
-    WHERE id = v_course_id;
+    ) s
+    WHERE c.id = v_course_id;
 
     RETURN NULL;
 END;

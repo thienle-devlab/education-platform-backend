@@ -65,6 +65,7 @@ public class LessonService {
                 .durationSeconds(request.getDurationSeconds())
                 .contentUrl(request.getContentUrl())
                 .isFree(request.getIsFree() != null ? request.getIsFree() : false)
+                .isPreview(request.getIsPreview() != null ? request.getIsPreview() : false)
                 .build();
 
         Lesson saved = lessonRepository.save(lesson);

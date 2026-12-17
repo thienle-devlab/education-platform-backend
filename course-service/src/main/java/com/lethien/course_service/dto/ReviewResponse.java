@@ -9,6 +9,9 @@ import java.util.UUID;
 /**
  * ReviewResponse — review detail trả về cho client.
  * Used in: GET /courses/{id}/reviews, POST /courses/{id}/reviews
+ *
+ * isVerifiedPurchase là Boolean (đối tượng) để JSON ra "isVerifiedPurchase"
+ * thay vì "verifiedPurchase".
  */
 @Getter
 @Setter
@@ -23,7 +26,7 @@ public class ReviewResponse {
 
     private Short rating;
     private String comment;
-    private boolean isVerifiedPurchase;
+    private Boolean isVerifiedPurchase;
 
     private ZonedDateTime createdAt;
 

@@ -1,6 +1,7 @@
 package com.lethien.auth_service.config;
 
 import com.lethien.auth_service.security.JwtAuthenticationFilter;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,6 +13,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+import java.io.IOException;
 
 @Configuration
 @EnableWebSecurity
@@ -52,6 +55,14 @@ public class SecurityConfig {
                         .requestMatchers(PUBLIC_URLS).permitAll()
                         .anyRequest().authenticated()
                 )
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((req, res, e) ->
+                                writeError(res, HttpServletResponse.SC_UNAUTHORIZED,
+                                        "UNAUTHORIZED", "Authentication required"))
+                        .accessDeniedHandler((req, res, e) ->
+                                writeError(res, HttpServletResponse.SC_FORBIDDEN,
+                                        "ACCESS_DENIED", "You do not have permission to perform this action"))
+                )
                 // Đăng ký JWT filter
                 .addFilterBefore(
                         jwtAuthenticationFilter,
@@ -67,5 +78,14 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    private static void writeError(HttpServletResponse res, int status,
+                                   String code, String message) throws IOException {
+        res.setStatus(status);
+        res.setContentType("application/json;charset=UTF-8");
+        res.getWriter().write("{\"status\":" + status
+                + ",\"success\":false,\"message\":\"" + message + "\""
+                + ",\"error\":{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}}");
     }
 }

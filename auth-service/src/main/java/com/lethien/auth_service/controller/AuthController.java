@@ -1,14 +1,19 @@
 package com.lethien.auth_service.controller;
 
 import com.lethien.auth_service.dto.*;
+import com.lethien.auth_service.exception.InvalidTokenException;
+import com.lethien.auth_service.security.RefreshTokenCookieService;
+import com.lethien.auth_service.service.AuthResult;
 import com.lethien.auth_service.service.AuthService;
 import com.lethien.common_lib.dto.ApiResponse;
+import com.lethien.common_lib.dto.ErrorDetails;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +35,7 @@ import java.util.UUID;
 public class AuthController {
 
     private final AuthService authService;
+    private final RefreshTokenCookieService refreshTokenCookieService;
 
     /**
      * Register new account
@@ -100,21 +106,25 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<ApiResponse<LoginResponse>> login(
             @Valid @RequestBody LoginRequest request,
-            HttpServletRequest httpRequest
-            ) {
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
         log.info("POST /api/auth/login - email: {}", request.getEmail());
 
-        // Get IP address and User-Agent
         String ipAddress = getClientIpAddress(httpRequest);
         String userAgent = httpRequest.getHeader("User-Agent");
 
-        LoginResponse response = authService.login(request, ipAddress, userAgent);
+        AuthResult result = authService.login(request, ipAddress, userAgent);
 
-        return ResponseEntity.ok(
-                ApiResponse.success("Login successful", response)
-        );
+        refreshTokenCookieService.addCookie(httpResponse, result);
+
+        LoginResponse body = result.response();
+        if (refreshTokenCookieService.isRefreshTokenInBody()) {
+            body.setRefreshToken(result.refreshToken());   // giai đoạn chuyển tiếp
+        }
+
+        return ResponseEntity.ok(ApiResponse.success("Login successful", body));
     }
-
     // TODO: Xóa tài khoản rác nếu sau thời gian hết hạn người dùng không kích hoạt email đăng kí tài khoản
 
     /**
@@ -142,7 +152,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> verifyEmail(
             @RequestParam("token") String token
     ) {
-        log.info("GET /api/auth/verify-email - token: {}", token);
+        log.info("GET /api/auth/verify-email");
 
         authService.verifyEmail(token);
 
@@ -174,15 +184,36 @@ public class AuthController {
     @io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "")  // No auth required (uses refresh token)
     @PostMapping("/refresh-token")
     public ResponseEntity<ApiResponse<LoginResponse>> refreshToken(
-            @Valid @RequestBody RefreshTokenRequest request
-            ) {
+            @RequestBody(required = false) RefreshTokenRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
         log.info("POST /api/auth/refresh-token");
 
-        LoginResponse response = authService.refreshToken(request);
+        refreshTokenCookieService.verifyOrigin(httpRequest);
 
-        return ResponseEntity.ok(
-                ApiResponse.success("Token refreshed successfully", response)
-        );
+        String token = refreshTokenCookieService.resolveToken(request, httpRequest);
+
+        AuthResult result;
+        try {
+            result = authService.refreshToken(token);
+        } catch (InvalidTokenException e) {
+            // Xóa cookie hỏng để trình duyệt không gửi lại mỗi lần tải trang
+            refreshTokenCookieService.clearCookie(httpResponse);
+            ErrorDetails details = ErrorDetails.of("INVALID_TOKEN", e.getMessage());
+            details.setPath(httpRequest.getRequestURI());
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.<LoginResponse>error(401, e.getMessage(), details));
+        }
+
+        refreshTokenCookieService.addCookie(httpResponse, result);
+
+        LoginResponse body = result.response();
+        if (refreshTokenCookieService.isRefreshTokenInBody()) {
+            body.setRefreshToken(result.refreshToken());   // giai đoạn chuyển tiếp
+        }
+
+        return ResponseEntity.ok(ApiResponse.success("Token refreshed successfully", body));
     }
 
     /**
@@ -211,15 +242,19 @@ public class AuthController {
     @io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "")  // No auth required (uses refresh token)
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @Valid @RequestBody RefreshTokenRequest request
+            @RequestBody(required = false) RefreshTokenRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
     ) {
         log.info("POST /api/auth/logout");
 
-        authService.logout(request.getRefreshToken());
+        refreshTokenCookieService.verifyOrigin(httpRequest);
 
-        return ResponseEntity.ok(
-                ApiResponse.success("Logout successful")
-        );
+        // Idempotent: không có token hoặc token không tồn tại vẫn là đăng xuất thành công
+        authService.logout(refreshTokenCookieService.resolveToken(request, httpRequest));
+        refreshTokenCookieService.clearCookie(httpResponse);
+
+        return ResponseEntity.ok(ApiResponse.success("Logout successful"));
     }
 
     /**
@@ -239,7 +274,7 @@ public class AuthController {
             ),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "400",
-                    description = "Email already verified or account not found"
+                    description = "Missing email parameter"
             )
     })
     @io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "")  // No auth required
@@ -252,7 +287,7 @@ public class AuthController {
         authService.resendVerificationEmail(email);
 
         return ResponseEntity.ok(
-                ApiResponse.success("Verification email sent")
+                ApiResponse.success("If an unverified account exists for this email, a new verification link has been sent")
         );
     }
 
@@ -318,7 +353,7 @@ public class AuthController {
     public ResponseEntity<ApiResponse<Void>> confirmEmailChange(
             @RequestParam("token") String token
     ) {
-        log.info("GET /api/auth/email/change/confirm - token: {}", token);
+        log.info("GET /api/auth/email/change/confirm");
 
         authService.confirmEmailChange(token);
 
@@ -376,9 +411,8 @@ public class AuthController {
             )
     })
     @PostMapping("/email/change/resend")
-    public ResponseEntity<ApiResponse<EmailChangeResponse>> resendEmailChangeVerification(
-            @RequestAttribute("accountId") UUID accountId
-    ) {
+    public ResponseEntity<ApiResponse<EmailChangeResponse>> resendEmailChangeVerification() {
+        UUID accountId = getCurrentAccountId();
         log.info("POST /api/auth/email/change/resend - accountId: {}", accountId);
 
         EmailChangeResponse response = authService.resendEmailChangeVerification(accountId);

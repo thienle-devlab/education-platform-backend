@@ -1,19 +1,22 @@
 package com.lethien.user_service.controller;
 
 import com.lethien.common_lib.dto.ApiResponse;
+import com.lethien.user_service.dto.BatchUserIdsRequest;
 import com.lethien.user_service.dto.InternalUserResponse;
+import com.lethien.user_service.dto.InternalUserSummaryResponse;
 import com.lethien.user_service.entity.User;
 import com.lethien.user_service.exception.UserNotFoundException;
 import com.lethien.user_service.repository.UserProfileRepository;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -99,6 +102,41 @@ public class InternalUserController {
 
         return ResponseEntity.ok(
                 ApiResponse.success("User retrieved successfully", response)
+        );
+    }
+
+    // ============================================
+    // POST /internal/users/batch
+    // ============================================
+
+    /**
+     * Tra cứu tên và ảnh đại diện của nhiều user theo lô.
+     *
+     * Called by: Course Service — một lần cho cả trang catalog (tối đa 50 giảng viên),
+     * thay vì một lần cho mỗi khóa học.
+     *
+     * Dùng POST (không phải GET) vì danh sách id nằm trong body: 100 UUID trên URL dài gần 4KB,
+     * chạm giới hạn header của nhiều proxy. Đây vẫn là thao tác chỉ đọc.
+     *
+     * - id trùng được gộp, id không tồn tại bị bỏ qua (không báo lỗi)
+     * - danh sách rỗng trả về danh sách rỗng, không chạm database
+     * - chỉ trả userId, fullName, avatarUrl (không email, không roles)
+     */
+    @PostMapping("/batch")
+    public ResponseEntity<ApiResponse<List<InternalUserSummaryResponse>>> getUsersByIds(
+            @Valid @RequestBody BatchUserIdsRequest request) {
+
+        Set<UUID> ids = new LinkedHashSet<>(request.getUserIds());
+        log.info("Internal: getUsersByIds: count={}", ids.size());
+
+        List<InternalUserSummaryResponse> users = ids.isEmpty()
+                ? List.of()
+                : userProfileRepository.findSummariesByIdIn(ids).stream()
+                .map(InternalUserSummaryResponse::from)
+                .toList();
+
+        return ResponseEntity.ok(
+                ApiResponse.success("Users retrieved successfully", users)
         );
     }
 
